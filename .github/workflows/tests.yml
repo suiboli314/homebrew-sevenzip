@@ -1,0 +1,54 @@
+name: Build and test
+
+# Builds Formula/sevenzip.rb from source on macOS (Apple silicon) and runs its
+# tests. auto-publish.yml watches this workflow by name: keep the two in step.
+
+on:
+  pull_request:
+    paths:
+      - Formula/**
+      - scripts/**
+      - .github/workflows/tests.yml
+  push:
+    branches: [main]
+    paths:
+      - Formula/**
+      - scripts/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORMULA: sevenzip
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  HOMEBREW_NO_ANALYTICS: "1"
+
+jobs:
+  test:
+    runs-on: macos-latest # Apple silicon, same as a modern Mac
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Expose this checkout as a Homebrew tap
+        run: |
+          owner="$(tr '[:upper:]' '[:lower:]' <<<"${GITHUB_REPOSITORY%%/*}")"
+          repo="$(tr '[:upper:]' '[:lower:]' <<<"${GITHUB_REPOSITORY##*/}")"
+          tap_dir="$(brew --repository)/Library/Taps/${owner}/${repo}"
+          mkdir -p "$(dirname "$tap_dir")"
+          ln -sfn "$GITHUB_WORKSPACE" "$tap_dir"
+          echo "TAP=${owner}/${repo#homebrew-}" >> "$GITHUB_ENV"
+
+      - name: Remove preinstalled 7-Zip packages
+        run: brew uninstall --ignore-dependencies --force sevenzip p7zip || true
+
+      - name: Build from source
+        run: brew install --build-from-source --verbose "$TAP/$FORMULA"
+
+      - name: Test
+        run: brew test --verbose "$TAP/$FORMULA"
+
+      - name: Show codecs (informational)
+        run: |
+          "$(brew --prefix)/bin/7zz" i | sed -n '/Codecs:/,$p' | head -80 || true
